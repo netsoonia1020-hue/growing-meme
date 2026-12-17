@@ -16,6 +16,15 @@ function Growth.stageAt(ageSeconds: number, speedMult: number?): (number, number
 	return Stages.Max, 1
 end
 
+-- Age in seconds at which a meme reaches the given stage (used to keep a stage when an NPC meme is stolen).
+function Growth.ageForStage(stage: number): number
+	local age = 0
+	for i = 1, math.clamp(stage, 1, Stages.Max) - 1 do
+		age += Stages.List[i].growSeconds
+	end
+	return age
+end
+
 function Growth.clampElapsed(lastSeen: number, now: number, cap: number): number
 	return math.clamp(now - lastSeen, 0, cap)
 end

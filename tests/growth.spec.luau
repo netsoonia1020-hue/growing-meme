@@ -30,4 +30,12 @@ return function(t)
 		t.eq(Growth.clampElapsed(0, 1e9, 7200), 7200)
 		t.eq(Growth.clampElapsed(10, 20, 7200), 10)
 	end)
+	t.test("ageForStage is the start of that stage", function()
+		t.eq(Growth.ageForStage(1), 0)
+		t.eq(Growth.ageForStage(2), 180)
+		t.eq(Growth.ageForStage(3), 780)
+		for s = 1, 5 do
+			t.eq((Growth.stageAt(Growth.ageForStage(s))), s)
+		end
+	end)
 end
