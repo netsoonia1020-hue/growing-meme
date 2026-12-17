@@ -24,6 +24,8 @@ BaseService.byPlot = {} :: { [number]: any }
 -- Hooks other services set (avoids require cycles)
 BaseService.grabHandler = nil :: ((Player, any, string) -> ())?
 BaseService.freeNpcPlot = nil :: (() -> any)?
+-- Set by StealService: handles a carrying thief caught inside a base when it locks. Returns true if handled.
+BaseService.onExpel = nil :: ((Player) -> boolean)?
 BaseService.carryInfo = function(_player: Player): any
 	return nil
 end
@@ -276,6 +278,15 @@ function BaseService.place(base, entry)
 	refreshLabel(base, entry, model)
 end
 
+-- Places any entry that has no model yet (e.g. it did not fit before the VIP pass was known).
+function BaseService.placeMissing(base)
+	for _, e in BaseService.entries(base) do
+		if not base.models[e.uid] then
+			BaseService.place(base, e)
+		end
+	end
+end
+
 local function growEffect(model: Model)
 	local body = model.PrimaryPart
 	if not body then
@@ -355,7 +366,10 @@ function BaseService.lock(base, seconds: number)
 		if base.kind ~= "player" or p ~= base.player then
 			local root = p.Character and p.Character:FindFirstChild("HumanoidRootPart")
 			if root and WorldService.inZone(base.plot, root.Position) then
-				p.Character:PivotTo(base.plot.outside)
+				-- A thief carrying a meme does not get pushed out with it: the meme goes back first.
+				if not (BaseService.onExpel and BaseService.onExpel(p)) then
+					p.Character:PivotTo(base.plot.outside)
+				end
 			end
 		end
 	end
@@ -394,12 +408,12 @@ local function tryExpand(player: Player, base)
 		Net.get("Notice"):FireClient(player, "기지가 최대 크기예요!", "info")
 		return
 	end
-	if d.coins < cost then
+	if not DataService.spend(player, cost, false) then
 		Net.get("Notice"):FireClient(player, "코인이 부족해요 (" .. Format.short(cost) .. " 필요)", "bad")
 		return
 	end
-	d.coins -= cost
 	d.slots += 1
+	BaseService.placeMissing(base)
 	Net.get("Notice"):FireClient(player, "칸이 늘었어요! (" .. BaseService.slotCount(base) .. "칸)", "good")
 	BaseService.refreshBase(base)
 	DataService.changed(player)
@@ -414,11 +428,13 @@ local function upgradeLock(player: Player)
 	if not cost then
 		return
 	end
-	if d.coins < cost then
-		Net.get("Notice"):FireClient(player, "코인이 부족해요", "bad")
+	-- Spec 5-5: lock time can only be raised with coins earned in play, never with Robux.
+	if not DataService.spend(player, cost, true) then
+		local msg = if d.coins >= cost then "구매한 코인으로는 잠금을 늘릴 수 없어요. 직접 번 코인으로만 돼요!"
+			else "코인이 부족해요"
+		Net.get("Notice"):FireClient(player, msg, "bad")
 		return
 	end
-	d.coins -= cost
 	d.lockLevel += 1
 	Net.get("Notice"):FireClient(player, "잠금 시간 " .. Economy.lockSeconds(d.lockLevel) .. "초로 늘었어요!", "good")
 	DataService.changed(player)
@@ -708,6 +724,7 @@ function BaseService.start()
 	MonetizationService.onPassChanged(function(player, passName)
 		local base = BaseService.byPlayer[player]
 		if base and passName == "VipBase" then
+			BaseService.placeMissing(base)
 			BaseService.refreshBase(base)
 		end
 		if base and passName == "AutoCollect" then

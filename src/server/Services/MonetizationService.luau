@@ -108,7 +108,7 @@ local function grantItem(player: Player, name: string): boolean
 			return false
 		end
 		local amount = math.floor(math.max(pack.base, MonetizationService.incomeOf(player) * pack.seconds))
-		DataService.addCoins(player, amount)
+		DataService.addPaidCoins(player, amount)
 		notice:FireClient(player, "코인 +" .. amount, "good")
 	end
 	DataService.changed(player)
@@ -132,8 +132,13 @@ local function processReceipt(info)
 	if not grantItem(player, name) then
 		return Enum.ProductPurchaseDecision.NotProcessedYet
 	end
+	-- Grant and receipt are saved together; only report success once the write is done.
+	-- If the save fails, Roblox retries later and the stored receipt prevents a second grant.
 	DataService.markReceipt(player, purchaseId)
 	Telemetry.event(player, "product_buy_" .. name)
+	if not DataService.saveAndWait(player, 15) then
+		return Enum.ProductPurchaseDecision.NotProcessedYet
+	end
 	return Enum.ProductPurchaseDecision.PurchaseGranted
 end
 
@@ -149,9 +154,9 @@ function MonetizationService.start()
 			end
 		end
 	end)
-	DataService.onLoaded(function(player)
+	-- Passes load before the base is built, so VIP slots exist when memes are placed.
+	DataService.beforeLoaded(function(player)
 		loadPasses(player)
-		DataService.changed(player)
 	end)
 	Players.PlayerRemoving:Connect(function(player)
 		owned[player] = nil

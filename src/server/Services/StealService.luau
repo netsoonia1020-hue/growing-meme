@@ -71,37 +71,81 @@ function StealService.applySpeed(player: Player)
 	end
 end
 
--- Puts a meme into a player's base. If the base is full it is sold for the player instead,
--- so a meme is never duplicated and never silently lost.
-local function giveTo(player: Player, memeId: string, bornAt: number): boolean
-	local base = BaseService.byPlayer[player]
-	if base and BaseService.freeSlots(base) > 0 then
-		local entry = DataService.addMeme(player, memeId, bornAt)
-		if entry then
-			BaseService.place(base, entry)
-			return true
-		end
-	elseif not base then
-		-- Player is leaving (base already taken down): save it straight into their data if it fits.
-		local d = DataService.get(player)
-		local cap = if d then d.slots + (if MonetizationService.has(player, "VipBase") then 4 else 0) else 0
-		if d and #d.memes < math.min(Economy.MAX_SLOTS, cap) then
-			DataService.addMeme(player, memeId, bornAt)
-			return true
-		end
-	end
-	local stage = (Growth.stageAt(os.time() - bornAt))
-	local price = Economy.sellPrice(memeId, stage)
-	DataService.addCoins(player, price)
-	notice(player, "기지가 가득 차서 " .. Memes.ById[memeId].name .. "을(를) " .. Format.short(price) .. "에 팔았어요", "info")
-	return false
-end
-
 local function bornAtFor(entry): number
 	if entry.fixedStage then
 		return os.time() - Growth.ageForStage(entry.fixedStage)
 	end
 	return entry.bornAt
+end
+
+-- Free room for a player: in their base, or in their saved data when the base is already gone.
+local function freeFor(player: Player): number
+	local d = DataService.get(player)
+	if not d then
+		return 0
+	end
+	local base = BaseService.byPlayer[player]
+	if base and not base.removed then
+		return BaseService.freeSlots(base)
+	end
+	local cap = math.min(Economy.MAX_SLOTS, d.slots + (if MonetizationService.has(player, "VipBase") then 4 else 0))
+	return cap - #d.memes
+end
+
+local function putMeme(player: Player, memeId: string, bornAt: number)
+	local entry = DataService.addMeme(player, memeId, bornAt)
+	local base = BaseService.byPlayer[player]
+	if entry and base and not base.removed then
+		BaseService.place(base, entry)
+	end
+end
+
+local function sellFor(player: Player, memeId: string, bornAt: number)
+	local stage = (Growth.stageAt(os.time() - bornAt))
+	local price = Economy.sellPrice(memeId, stage)
+	DataService.addCoins(player, price)
+	notice(player, "기지가 가득 차서 " .. Memes.ById[memeId].name .. "을(를) " .. Format.short(price) .. "에 팔았어요", "info")
+end
+
+-- Describes the carry for the pure decision in Steal.returnTarget / Steal.deliverTarget.
+local function situation(thief: Player, c): Steal.Situation
+	local base = c.base
+	local ownerPresent, ownerFree = false, 0
+	if not base.removed then
+		if base.kind == "npc" then
+			ownerPresent, ownerFree = true, 1
+		elseif DataService.get(base.player) then
+			ownerPresent, ownerFree = true, freeFor(base.player)
+		end
+	end
+	return {
+		ownerPresent = ownerPresent,
+		ownerFree = ownerFree,
+		carrierPresent = DataService.get(thief) ~= nil,
+		carrierFree = freeFor(thief),
+	}
+end
+
+local function settle(thief: Player, c, target: string)
+	local entry = c.entry
+	local base = c.base
+	if target == "owner" then
+		if base.kind == "npc" then
+			table.insert(base.memes, entry)
+			BaseService.place(base, entry)
+		else
+			putMeme(base.player, entry.memeId, entry.bornAt)
+			notice(base.player, Memes.ById[entry.memeId].name .. "을(를) 되찾았어요!", "good")
+		end
+	elseif target == "owner_sell" then
+		sellFor(base.player, entry.memeId, entry.bornAt)
+	elseif target == "carrier" then
+		putMeme(thief, entry.memeId, bornAtFor(entry))
+	elseif target == "carrier_sell" then
+		sellFor(thief, entry.memeId, bornAtFor(entry))
+	else
+		warn("Carried meme lost: neither owner nor carrier data is loaded", entry.memeId)
+	end
 end
 
 local function clearCarry(player: Player)
@@ -116,42 +160,26 @@ local function clearCarry(player: Player)
 	StealService.applySpeed(player)
 end
 
--- Sends the carried meme back to the base it came from; if that base is gone, the carrier keeps it.
+-- Ends a carry without delivery (touched, died, left, locked out, shutdown).
 local function returnToOwner(thief: Player, why: string)
 	local c = carries[thief]
 	if not c then
 		return
 	end
 	clearCarry(thief)
-	local base = c.base
-	local entry = c.entry
-	if not base.removed then
-		if base.kind == "player" then
-			-- giveTo sells it for the owner if they filled the slot meanwhile, so nothing is lost.
-			local owner = base.player
-			if giveTo(owner, entry.memeId, entry.bornAt) then
-				notice(owner, Memes.ById[entry.memeId].name .. "을(를) 되찾았어요!", "good")
-			end
-		else
-			table.insert(base.memes, entry)
-			BaseService.place(base, entry)
+	local target = Steal.returnTarget(situation(thief, c))
+	settle(thief, c, target)
+	if not thief.Parent or why == "left" or why == "shutdown" then
+		return
+	end
+	if target == "owner" or target == "owner_sell" then
+		notice(thief, if why == "touch" then "들켰어요! 밈이 돌아갔어요" else "밈이 원래 기지로 돌아갔어요", "bad")
+		local home = BaseService.byPlayer[thief]
+		if home and thief.Character and why == "touch" then
+			thief.Character:PivotTo(home.plot.spawn)
 		end
-		if thief.Parent then
-			notice(thief, if why == "touch" then "들켰어요! 밈이 돌아갔어요" else "밈이 원래 기지로 돌아갔어요", "bad")
-			local home = BaseService.byPlayer[thief]
-			if home and thief.Character and why == "touch" then
-				thief.Character:PivotTo(home.plot.spawn)
-			end
-		end
-	else
-		-- Owner left (or NPC base went away): Steal.resolveOwnerLeft -> carrier keeps.
-		assert(Steal.resolveOwnerLeft() == "carrier_keeps")
-		if DataService.get(thief) then
-			giveTo(thief, entry.memeId, bornAtFor(entry))
-			if thief.Parent then
-				notice(thief, "주인이 떠나서 " .. Memes.ById[entry.memeId].name .. "은(는) 네 거예요!", "good")
-			end
-		end
+	elseif target == "carrier" then
+		notice(thief, "주인이 떠나서 " .. Memes.ById[c.entry.memeId].name .. "은(는) 네 거예요!", "good")
 	end
 end
 
@@ -160,21 +188,23 @@ local function deliver(thief: Player)
 	if not c then
 		return
 	end
-	local base = BaseService.byPlayer[thief]
-	local free = if base then BaseService.freeSlots(base) else 0
-	if Steal.deliver(free) == "to_thief" then
-		clearCarry(thief)
-		local entry = DataService.addMeme(thief, c.entry.memeId, bornAtFor(c.entry))
-		if entry and base then
-			BaseService.place(base, entry)
-		end
-		notice(thief, Memes.ById[c.entry.memeId].name .. " 훔치기 성공!", "good")
-		Telemetry.event(thief, "steal_ok", c.stage)
-		if StealService.onStolen then
-			StealService.onStolen(thief, c)
-		end
-	else
+	if Steal.deliverTarget(situation(thief, c)) ~= "carrier" then
 		returnToOwner(thief, "full")
+		return
+	end
+	clearCarry(thief)
+	settle(thief, c, "carrier")
+	notice(thief, Memes.ById[c.entry.memeId].name .. " 훔치기 성공!", "good")
+	Telemetry.event(thief, "steal_ok", c.stage)
+	if StealService.onStolen then
+		StealService.onStolen(thief, c)
+	end
+end
+
+-- Server shutdown: settle every carry while all save data is still loaded.
+function StealService.resolveAll()
+	for thief in table.clone(carries) do
+		returnToOwner(thief, "shutdown")
 	end
 end
 StealService.onStolen = nil :: ((Player, any) -> ())?
@@ -326,6 +356,14 @@ end
 
 function StealService.start()
 	BaseService.grabHandler = grab
+	BaseService.onExpel = function(player)
+		if carries[player] then
+			returnToOwner(player, "touch")
+			return true
+		end
+		return false
+	end
+	DataService.onShutdown(StealService.resolveAll)
 	ConveyorService.isCarrying = StealService.isCarrying
 	BaseService.onAssigned(function(player, base, data)
 		base.protectedUntil = Steal.protectionUntil(os.time(), not data.firstJoinDone)
@@ -350,7 +388,6 @@ function StealService.start()
 	-- Review Focus 1: a carrier who leaves gives the meme back to its owner (or keeps it if the owner is gone).
 	DataService.beforeRelease(function(player)
 		if carries[player] then
-			assert(Steal.resolveCarrierLeft() == "return_owner")
 			returnToOwner(player, "left")
 		end
 		lastSteal[player] = nil

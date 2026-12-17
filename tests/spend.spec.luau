@@ -1,0 +1,23 @@
+local Economy = require("../src/shared/Logic/Economy")
+
+return function(t)
+	-- Final-review issue 3: coins bought with Robux must not pay for lock upgrades (spec 5-5).
+	t.test("normal spend uses bought coins first", function()
+		local ok, coins, paid = Economy.spend(1000, 600, 500, false)
+		t.eq(ok, true); t.eq(coins, 500); t.eq(paid, 100)
+	end)
+	t.test("earned-only spend refuses bought coins", function()
+		local ok, coins, paid = Economy.spend(1000, 600, 500, true)
+		t.eq(ok, false); t.eq(coins, 1000); t.eq(paid, 600)
+		ok, coins, paid = Economy.spend(1000, 600, 400, true)
+		t.eq(ok, true); t.eq(coins, 600); t.eq(paid, 600)
+	end)
+	t.test("not enough coins", function()
+		local ok = Economy.spend(100, 0, 101, false)
+		t.eq(ok, false)
+	end)
+	t.test("paid never exceeds coins", function()
+		local _, coins, paid = Economy.spend(1000, 2000, 100, false)
+		t.ok(paid <= coins)
+	end)
+end

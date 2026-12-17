@@ -10,6 +10,7 @@ local DataService = {}
 
 DataService.TEMPLATE = {
 	coins = 0,
+	paidCoins = 0, -- part of coins that came from Robux coin packs (cannot buy lock upgrades)
 	slots = Economy.START_SLOTS,
 	memes = {}, -- { {uid, memeId, bornAt, slot} }
 	firstJoinDone = false,
@@ -31,6 +32,10 @@ local loadedFns = {}
 local changedFns = {}
 local memeAddedFns = {}
 local beforeReleaseFns = {}
+local beforeLoadedFns = {}
+local shutdownFns = {}
+local released: { [Player]: boolean } = {}
+local shutdownDone = false
 
 -- Listener registration ----------------------------------------------------
 function DataService.onLoaded(fn: (Player, any, number) -> ())
@@ -42,9 +47,18 @@ end
 function DataService.onMemeAdded(fn: (Player, any) -> ())
 	table.insert(memeAddedFns, fn)
 end
--- Runs synchronously on PlayerRemoving, before the profile is saved and released.
+-- Runs once per player, synchronously, while their data is still loaded: on leaving, when the
+-- session is taken by another server, or at shutdown. Handlers must not yield.
 function DataService.beforeRelease(fn: (Player) -> ())
 	table.insert(beforeReleaseFns, fn)
+end
+-- Runs (and may yield) after data loads but before onLoaded listeners, e.g. game pass checks.
+function DataService.beforeLoaded(fn: (Player, any) -> ())
+	table.insert(beforeLoadedFns, fn)
+end
+-- Runs once when the server starts shutting down, while every profile is still loaded. Must not yield.
+function DataService.onShutdown(fn: () -> ())
+	table.insert(shutdownFns, fn)
 end
 
 local function fire(list, ...)
@@ -70,6 +84,80 @@ function DataService.addCoins(player: Player, n: number)
 	end
 	d.coins = math.max(0, math.floor(d.coins + n))
 	DataService.changed(player)
+end
+
+function DataService.addPaidCoins(player: Player, n: number)
+	local d = DataService.get(player)
+	if not d then
+		return
+	end
+	d.coins = math.max(0, math.floor(d.coins + n))
+	d.paidCoins = math.floor(d.paidCoins + n)
+	DataService.changed(player)
+end
+
+-- Spends coins; earnedOnly purchases cannot use coins bought with Robux. Returns false if not enough.
+function DataService.spend(player: Player, cost: number, earnedOnly: boolean?): boolean
+	local d = DataService.get(player)
+	if not d then
+		return false
+	end
+	local ok, coins, paid = Economy.spend(d.coins, d.paidCoins, cost, earnedOnly == true)
+	if ok then
+		d.coins = coins
+		d.paidCoins = paid
+		DataService.changed(player)
+	end
+	return ok
+end
+
+-- Saves now and waits for the write (used before granting a purchase). Returns true when saved.
+function DataService.saveAndWait(player: Player, timeout: number): boolean
+	local profile = profiles[player]
+	if not profile or not profile:IsActive() then
+		return false
+	end
+	local saved = false
+	local conn = profile.OnAfterSave:Connect(function()
+		saved = true
+	end)
+	profile:Save()
+	local t0 = os.clock()
+	while not saved and os.clock() - t0 < timeout and profile:IsActive() do
+		task.wait(0.1)
+	end
+	conn:Disconnect()
+	return saved
+end
+
+local function runShutdown()
+	if shutdownDone then
+		return
+	end
+	shutdownDone = true
+	for _, fn in shutdownFns do
+		local ok, err = pcall(fn)
+		if not ok then
+			warn("onShutdown failed:", err)
+		end
+	end
+end
+
+local function runRelease(player: Player)
+	if released[player] then
+		return
+	end
+	released[player] = true
+	for _, fn in beforeReleaseFns do
+		local ok, err = pcall(fn, player)
+		if not ok then
+			warn("beforeRelease failed:", err)
+		end
+	end
+	local profile = profiles[player]
+	if profile then
+		profile.Data.lastSeen = os.time()
+	end
 end
 
 function DataService.findMeme(player: Player, uid: string): (any?, number?)
@@ -170,6 +258,13 @@ local function onPlayerAdded(player: Player)
 	end
 	profile:AddUserId(player.UserId)
 	profile:Reconcile()
+	-- Fires before the final write while profile.Data still saves: settle carries and pad coins here.
+	profile.OnLastSave:Connect(function(reason)
+		if reason == "Shutdown" then
+			runShutdown()
+		end
+		runRelease(player)
+	end)
 	profile.OnSessionEnd:Connect(function()
 		profiles[player] = nil
 		player:Kick("다른 서버에서 접속해서 이 서버를 나갔어요.")
@@ -179,23 +274,30 @@ local function onPlayerAdded(player: Player)
 		return
 	end
 	profiles[player] = profile
+	released[player] = nil
 	local offlineSeconds = applyOffline(profile.Data)
+	for _, fn in beforeLoadedFns do
+		local ok, err = pcall(fn, player, profile.Data)
+		if not ok then
+			warn("beforeLoaded failed:", err)
+		end
+	end
+	if not profiles[player] or player.Parent ~= Players then
+		return
+	end
 	fire(loadedFns, player, profile.Data, offlineSeconds)
 end
 
 local function onPlayerRemoving(player: Player)
-	for _, fn in beforeReleaseFns do
-		local ok, err = pcall(fn, player)
-		if not ok then
-			warn("beforeRelease failed:", err)
-		end
-	end
+	runRelease(player)
 	local profile = profiles[player]
 	if profile then
-		profile.Data.lastSeen = os.time()
 		profiles[player] = nil
 		profile:EndSession()
 	end
+	task.delay(5, function()
+		released[player] = nil
+	end)
 end
 
 function DataService.start()
@@ -213,11 +315,13 @@ function DataService.start()
 			end
 		end
 	end)
+	-- ProfileStore's own BindToClose saves every profile (OnLastSave above settles them first).
+	-- This one covers Studio mock mode, where ProfileStore does not save on close.
 	game:BindToClose(function()
+		runShutdown()
 		for _, p in Players:GetPlayers() do
-			task.spawn(onPlayerRemoving, p)
+			runRelease(p)
 		end
-		task.wait(2)
 	end)
 end
 

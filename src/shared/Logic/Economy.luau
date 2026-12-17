@@ -11,6 +11,19 @@ Economy.MAX_LOCK_LEVEL = 7
 Economy.LOCK_COOLDOWN = 30
 
 -- Base lock lasts 60 s at level 1 and +10 s per level, up to 120 s. Only coins raise it.
+-- Spends coins. `paid` is the part of `coins` that came from Robux coin packs; it is used up first.
+-- earnedOnly purchases (lock upgrades) may only use coins earned in play.
+function Economy.spend(coins: number, paid: number, cost: number, earnedOnly: boolean): (boolean, number, number)
+	paid = math.clamp(paid, 0, coins)
+	local available = if earnedOnly then coins - paid else coins
+	if cost > available then
+		return false, coins, paid
+	end
+	local newCoins = coins - cost
+	local newPaid = if earnedOnly then paid else math.max(0, paid - cost)
+	return true, newCoins, math.min(newPaid, newCoins)
+end
+
 function Economy.lockSeconds(level: number): number
 	return 60 + (math.clamp(level, 1, Economy.MAX_LOCK_LEVEL) - 1) * 10
 end

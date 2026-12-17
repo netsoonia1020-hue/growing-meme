@@ -78,7 +78,7 @@ function ConveyorService.tryBuy(player: Player, key: number): boolean
 		reason = "밈을 들고 있을 땐 살 수 없어요"
 	elseif BaseService.freeSlots(base) <= 0 then
 		reason = "기지가 가득 찼어요! 팔거나 칸을 늘려요"
-	elseif d.coins < price then
+	elseif not DataService.spend(player, price, false) then
 		reason = "코인이 부족해요 (" .. Format.short(price) .. " 필요)"
 	end
 	if reason then
@@ -86,7 +86,6 @@ function ConveyorService.tryBuy(player: Player, key: number): boolean
 		notice(player, reason, "bad")
 		return false
 	end
-	d.coins -= price
 	despawn(w)
 	local entry = DataService.addMeme(player, w.memeId, os.time())
 	if entry then
