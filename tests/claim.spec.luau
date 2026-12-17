@@ -1,0 +1,16 @@
+local Claim = require("../src/shared/Logic/Claim")
+
+return function(t)
+	t.test("first caller per key wins", function()
+		local c = Claim.new()
+		t.eq(c.try("meme-1", 10), true)
+		t.eq(c.try("meme-1", 11), false)
+		t.eq(c.try("meme-2", 11), true)
+	end)
+	t.test("release allows the key again", function()
+		local c = Claim.new()
+		c.try("k", 1)
+		c.release("k")
+		t.eq(c.try("k", 2), true)
+	end)
+end
