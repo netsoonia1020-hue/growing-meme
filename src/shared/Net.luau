@@ -4,9 +4,16 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Net = {}
 
 Net.Events = {
-	"DataChanged", -- server -> client: (state: {coins, incomePerSec, slots, maxSlots, memeCount})
-	"Notice", -- server -> client: (text: string, kind: "info" | "good" | "bad" | "server")
-	"StageUp", -- server -> client: (memeName: string, stageName: string, stage: number)
+	-- server -> client
+	"DataChanged", -- (state: table) see BaseService.pushState
+	"Notice", -- (text: string, kind: "info" | "good" | "bad" | "server")
+	"StageUp", -- (memeName: string, stageName: string, stage: number)
+	"Tutorial", -- (step: number, text: string?, target: Instance?)  step 0 = finished
+	"Arrow", -- (target: Instance?, seconds: number)  temporary guide arrow (e.g. to a thief)
+	-- client -> server (always validated on the server)
+	"BuyConveyor", -- (key: number) remote shop pass
+	"UpgradeLock", -- ()
+	"Track", -- (name: string) whitelisted analytics events from UI
 }
 
 function Net.setup()
