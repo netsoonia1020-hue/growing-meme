@@ -114,7 +114,7 @@ end
 local function rareOrBetter(): any
 	local def
 	repeat
-		def = Spawner.pickMeme(rng, 1)
+		def = Memes.ById[Spawner.pickMeme(rng, 1)]
 	until def.rarity ~= "Common"
 	return def
 end

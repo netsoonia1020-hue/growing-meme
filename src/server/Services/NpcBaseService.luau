@@ -4,6 +4,7 @@ local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
+local Memes = require(ReplicatedStorage.Shared.Config.Memes)
 local Spawner = require(ReplicatedStorage.Shared.Logic.Spawner)
 
 local BaseService = require("./BaseService")
@@ -36,7 +37,7 @@ end
 local function randomEntry(): any
 	local def
 	repeat
-		def = Spawner.pickMeme(rng, 1)
+		def = Memes.ById[Spawner.pickMeme(rng, 1)]
 	until def.rarity == "Common" or def.rarity == "Rare" or def.rarity == "Epic"
 	npcSeq += 1
 	return { uid = "npc" .. npcSeq, memeId = def.id, bornAt = 0, slot = 0, fixedStage = rng:NextInteger(1, 3) }

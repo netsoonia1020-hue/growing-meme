@@ -129,7 +129,7 @@ local function spawnWalker(memeId: string, startX: number, reservedFor: number)
 end
 
 local function spawnRandom()
-	local def = Spawner.pickMeme(rng, MonetizationService.serverLuck())
+	local def = Memes.ById[Spawner.pickMeme(rng, MonetizationService.serverLuck())]
 	spawnWalker(def.id, WorldService.conveyorPath[1].X, 0)
 	if def.rarity == "Mythic" or def.rarity == "Legendary" then
 		Net.get("Notice"):FireAllClients(
