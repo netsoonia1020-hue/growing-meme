@@ -7,6 +7,20 @@ local Economy = {}
 Economy.START_SLOTS = 6
 Economy.MAX_SLOTS = 16
 Economy.OFFLINE_CAP = 7200
+Economy.MAX_LOCK_LEVEL = 7
+Economy.LOCK_COOLDOWN = 30
+
+-- Base lock lasts 60 s at level 1 and +10 s per level, up to 120 s. Only coins raise it.
+function Economy.lockSeconds(level: number): number
+	return 60 + (math.clamp(level, 1, Economy.MAX_LOCK_LEVEL) - 1) * 10
+end
+
+function Economy.lockUpgradeCost(level: number): number?
+	if level >= Economy.MAX_LOCK_LEVEL then
+		return nil
+	end
+	return 300 * 3 ^ (level - 1)
+end
 
 function Economy.incomePerSecond(memeId: string, stage: number): number
 	return Memes.ById[memeId].baseIncome * Stages.List[stage].income
